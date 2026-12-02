@@ -1,0 +1,27 @@
+# Reference ~/.ssh/config for the gbOS86 Debian Terminal VM (/home/droid/.ssh/config)
+# Replace <ai-server-ts-ip> and <linux-laptop-ts-ip> with your Tailscale IPs.
+
+Host ai-server
+    HostName <ai-server-ts-ip>
+    User ubuntu
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+
+Host 7670 linux-laptop
+    HostName <linux-laptop-ts-ip>
+    User johnny
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 60
+    ServerAliveCountMax 3
+
+# Android's AVF Linux Terminal VM assigns a new 10.x.y.z gateway IP on each reboot.
+# Resolving the default gateway dynamically keeps `ssh android` working across reboots
+# with a stable known_hosts entry (`android-host.local`).
+Host android gbos-android 7210-android
+    HostName android-host.local
+    User root
+    ProxyCommand sh -c 'exec /usr/bin/nc "$(ip route | awk "/^default/{print \$3; exit}")" %p'
+    StrictHostKeyChecking accept-new
+    ServerAliveInterval 60
+    ServerAliveCountMax 3

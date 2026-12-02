@@ -1,6 +1,6 @@
 # Dell Latitude 7210 2-in-1 (`archtablet`)
 
-Repository and project hub for the **Dell Latitude 7210 2-in-1** running **Arch Linux** with **Hyprland**.
+Repository and project hub for the **Dell Latitude 7210 2-in-1**, configured as a **triple-boot** workstation running **Arch Linux (Hyprland)**, **Windows 11**, and **Googlebook OS (`gbOS86`)**.
 
 ---
 
@@ -47,6 +47,20 @@ Repository and project hub for the **Dell Latitude 7210 2-in-1** running **Arch 
 
 ---
 
+## 🔀 Triple-Boot (`Arch Linux` + `Windows 11` + `gbOS86`)
+
+Managed via a single **`systemd-boot`** menu on the shared 500M ESP (`/dev/nvme0n1p1`):
+
+* **Arch Linux (`/dev/nvme0n1p7`, 97.7G):** Primary Hyprland workstation (16G `/swapfile` untouched).
+* **Windows 11 (`/dev/nvme0n1p3`, 302.7G):** BitLocker-encrypted Windows volume (shrunk by 64 GiB to create space).
+* **Googlebook OS / `gbOS86` (`nvme0n1p8` `GBOSSYS` 8G + `nvme0n1p9` `GBOS_DATA` 56G):** Android 17 (`lapis`, `6.18.21-gbos-whl`, KernelSU `3.3.1`) + Debian 13 (`trixie`) AVF Linux Terminal VM.
+  * **Working out of the box:** Intel UHD (`i915`), legacy `HDA Intel PCH` audio + internal mic, AX201 Wi-Fi/BT, Realtek USB UVC webcams, Alps folio keyboard/touchpad, touchscreen, and Wacom active stylus.
+  * **Remote access:** Always-on Android root SSH (`VD Dropbear v1.15.2` on port `22`) over Tailscale via `/data/adb/service.d/99-tailscale-host-route.sh`, plus Debian VM SSH (port `2222`) + local ADB.
+
+See [`docs/triple-boot-gbos86.md`](docs/triple-boot-gbos86.md) for the full setup runbook, [`config/boot/loader/entries/gbos86.conf`](config/boot/loader/entries/gbos86.conf), and [`config/gbos86/`](config/gbos86/).
+
+---
+
 ## 📁 Project Directory Structure
 
 ```text
@@ -54,6 +68,8 @@ Repository and project hub for the **Dell Latitude 7210 2-in-1** running **Arch 
 ├── README.md               # Hardware, desktop stack, and shortcut reference
 ├── .gitignore
 ├── config/                 # Version-controlled configuration mirrors
+│   ├── boot/loader/entries/# systemd-boot triple-boot entry (gbos86.conf)
+│   ├── gbos86/             # gbos.cfg, VD Dropbear config, Tailscale HSUM route script
 │   ├── hypr/               # hyprland.lua, hyprlock.conf, hypridle.conf, hyprpaper.conf
 │   ├── waybar/             # config.jsonc, style.css
 │   ├── kitty/              # kitty.conf
@@ -62,7 +78,7 @@ Repository and project hub for the **Dell Latitude 7210 2-in-1** running **Arch 
 │   ├── display/            # rotate-screen, toggle-refresh-rate
 │   ├── power/              # toggle-eco-mode, sleep inhibitors
 │   └── audio/              # ytm, playerctl helpers
-└── docs/                   # Guides, hardware quirks, and battery benchmarks
+└── docs/                   # Guides (triple-boot-gbos86.md), hardware quirks, benchmarks
 ```
 
 ---
@@ -81,3 +97,6 @@ Repository and project hub for the **Dell Latitude 7210 2-in-1** running **Arch 
    * Centered floating scratchpads should use `1420x896` with `bordersize 0` to prevent right-edge clipping.
 4. **AUR Helpers**:
    * Pacman $\ge$ 7.1 (`libalpm.so.16`) breaks prebuilt `paru-bin`. Use `yay-bin` or compile `paru` from source.
+5. **Triple-Boot (`gbOS86` & Hibernation)**:
+   * `GBOSSYS` (`nvme0n1p8`) is unjournaled FAT32 — always shut down or reboot gbOS86 cleanly from Android's power menu.
+   * Free space for triple-boot by shrinking Windows `C:` (`nvme0n1p3`) in Disk Management rather than resizing Arch `/` (`nvme0n1p7`), so `/swapfile` and `resume_offset=25319424` remain intact.
