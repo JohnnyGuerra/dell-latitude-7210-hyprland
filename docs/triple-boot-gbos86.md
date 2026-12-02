@@ -114,14 +114,18 @@ This overrides `ro.product.model`, `ro.product.marketname`, and `Settings.Global
   * `START_IN_BFU=1` (reads host key and `authorized_keys` from `/data/adb/vddropbear/secret` without waiting for HSUM User `0` CE storage)
   * `LISTEN_ALL=1`, `LISTEN_LOOPBACK=0`, `PUBKEY_AUTH=1`, `PASSWORD_AUTH=0`, `PASS_ENV=1`
 
-### C. Tailscale HSUM Return-Route Fix
-Because Android runs Tailscale inside **HSUM User `10`**, Android's default `ip rule` table (`uidrange 1000000-...`) does not route replies from UID `0` (`vddropbear`) or UID `2000` (`adbd`) back over `tun0`:
+### C. Tailscale HSUM Return-Route & Reliability Fixes
+Because Android runs Tailscale inside **HSUM User `10`**, Android's default `ip rule` table (`uidrange 1000000-...`) does not route replies from UID `0` (`vddropbear`) or UID `2000` (`adbd`) back over Tailscale's tunnel interface. On mobile/tethered Wi-Fi networks with constrained path MTUs, long-lived coordination HTTP polls can also stall for up to ~15 minutes behind PMTUD blackholes or Android Doze.
 
-1. Install [`config/gbos86/99-tailscale-host-route.sh`](../config/gbos86/99-tailscale-host-route.sh) to `/data/adb/service.d/99-tailscale-host-route.sh` (`chmod 755`). It watches for `tun0` and adds:
-   ```sh
-   ip rule add to 100.64.0.0/10 uidrange 0-2000 lookup tun0 pref 12500
-   ```
-2. In Android **Settings → Network & internet → VPN → Tailscale**, enable **Always-on VPN** so `tun0` reconnects automatically on boot.
+1. Install [`config/gbos86/99-tailscale-host-route.sh`](../config/gbos86/99-tailscale-host-route.sh) to `/data/adb/service.d/99-tailscale-host-route.sh` (`chmod 755`), which runs four fixes:
+   * **Dynamic HSUM return routing (`/system/bin/ip`):** KernelSU executes `service.d` under `busybox sh` (whose `busybox ip` applet rejects `uidrange`). Calling `/system/bin/ip` explicitly, the daemon tracks whichever active `tun[0-9]*` table carries `100.64.0.0/10` or per-peer `/32` CGNAT routes and automatically replaces stale `pref 12500` rules when Tailscale rotates `tun0` → `tun1` on rebind:
+     ```sh
+     /system/bin/ip rule add to 100.64.0.0/10 uidrange 0-2000 lookup "$TBL" pref 12500
+     ```
+   * **Outbound `wlan0` TCP MSS clamping:** Inserts `-A oem_mangle_post -o wlan0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1360` to prevent PMTUD blackholes behind cellular hotspots or travel routers with sub-1500 MTUs.
+   * **Faster TCP stall recovery & NAT keepalives:** Sets `tcp_retries2=8`, `tcp_keepalive_time=60`, `tcp_keepalive_intvl=15`, and `tcp_keepalive_probes=4` so wedged coordination sockets recover in ~30–60 s rather than timing out Tailscale's netmap poll.
+   * **Doze exemption:** Runs `dumpsys deviceidle whitelist +com.tailscale.ipn` once `sys.boot_completed=1`.
+2. In Android **Settings → Network & internet → VPN → Tailscale**, enable **Always-on VPN** so the tunnel reconnects automatically on boot.
 
 ---
 
@@ -130,15 +134,22 @@ Because Android runs Tailscale inside **HSUM User `10`**, Android's default `ip 
 All local Android-side optimizations run via KernelSU boot scripts in `/data/adb/service.d/` (mirrored in `config/gbos86/`):
 
 * **6 GiB LZ4 `zram0` swap ([`40-zram.sh`](../config/gbos86/40-zram.sh)):** Enables a 6 GiB `lz4` zram swap device (`swappiness=60`, `page-cluster=0`, priority `100`) so Android and the Debian AVF VM have headroom under memory pressure.
-* **RAPL / EPP / PCIe ASPM power tuning ([`50-7210-power.sh`](../config/gbos86/50-7210-power.sh)):** Sets `pcie_aspm=powersave` and dynamically switches Intel RAPL & CPU EPP every 15s based on `/sys/class/power_supply/AC/online`:
-  * **Battery:** `balance_power`, `12W PL1 / 18W PL2`
-  * **AC:** `balance_performance`, `15W PL1 / 25W PL2`
+* **Arch-parity power tuning & auto `48 Hz` / `60 Hz` ([`50-7210-power.sh`](../config/gbos86/50-7210-power.sh)):** Applies low-risk boot tweaks (`nmi_watchdog=0`, `snd_hda_intel/power_save_controller=Y`, unused Intel ISH `0000:00:13.0` `power/control=auto`) and polls `/sys/class/power_supply/AC/online` every 15s (using `am get-current-user` after `sys.boot_completed=1` for HSUM-safe display control):
+  * **Battery (`AC/online=0`):** `EPP=power`, `no_turbo=1`, `10W PL1 / 15W PL2` RAPL, Intel UHD GPU capped at `700 MHz` max / `800 MHz` boost, `snd_hda_intel/power_save=1` (runtime-suspends HDA when idle), `pcie_aspm=powersave`, NVMe `power/control=auto`, `dirty_writeback_centisecs=6000`, `laptop_mode=5`, and locks the panel to **`48 Hz`** (`set-user-preferred-display-mode 1920 1280 48.003857 0 false` + `peak_refresh_rate 48.1`).
+  * **AC (`AC/online=1`):** `balance_performance`, `no_turbo=0`, `15W PL1 / 25W PL2` RAPL, GPU `1150 / 1150 MHz`, `snd_hda_intel/power_save=0`, `pcie_aspm=default`, NVMe `on`, `dirty_writeback_centisecs=500`, `laptop_mode=0`, and restores **`60 Hz`** (deletes `peak_refresh_rate` and clears user-preferred mode).
 * **Auto on-screen keyboard on folio detach ([`60-folio-ime.sh`](../config/gbos86/60-folio-ime.sh)):** Polls `/sys/bus/usb/devices/*/idVendor` for the Alps folio (`044e`) and toggles `show_ime_with_hard_keyboard` (`0` attached, `1` detached) so the touch keyboard appears automatically in tablet mode.
 * **Touchpad tap-and-drag:** gbOS86 ships with `Tap Drag Enable: false` on the Alps touchpad. Enable double-tap-and-drag without holding the physical clickpad button:
   ```sh
   settings --user 10 put system touchpad_tap_dragging 1
   ```
 * **Reduced FAT32 sync/heartbeat writes ([`gbos.cfg`](../config/gbos86/gbos.cfg)):** Sets `FAT_SYNC_S=120` and `FAT_HEARTBEAT=0` on `GBOSSYS`.
+
+### Measured Battery Benchmarks (`Latitude 7210`, `gbOS86`)
+Measured on a `4,406 mAh` battery (`89.9%` of `4,900 mAh` design) at `26%` backlight (`intel_backlight=30864/120000`), `100%` continuous screen-on mixed workload (Termux SSH + Chrome desktop PWA + messaging, Debian AVF VM closed):
+
+* **`60 Hz` (`1h 53m` continuous window, `52% → 10%`, `28%` avg CPU load):** `7.29 W` average system draw (`3.30 W` RAPL CPU package + `4.00 W` display/Wi-Fi/NVMe/board), `986 mAh/h`, **`~4.5 h`** projected continuous screen-on runtime (`~5.0–5.8 h` pace during steady Termux/browsing; `44 °C` CPU / `30 °C` skin).
+* **`48 Hz` (`10m` locked verification, identical `26%` backlight):** Non-CPU draw (display + Wi-Fi + NVMe + board) dropped **`-0.40 W`** (`3.60 W` vs `4.00 W`), ~`5–6%` net savings (`~+15–20 min` per full charge).
+* **Extra runtime tips:** Close the Debian AVF Terminal VM when not actively needed (`~1 W` saved), and disable unused Nearby / Quick Share / Fast Pair scanning to stop continuous background BLE scanning and GMS Cast Wi-Fi multicast locks.
 
 ---
 
@@ -154,7 +165,7 @@ Official GitHub Termux `v0.118.3` (`x86_64`, `targetSdk=28`) meets `ro.build.ver
 
 1. **Patch `termux-app_v0.118.3+github-debug_x86_64.apk`:**
    * **HSUM User 10 bypass:** Decompile DEX with `apktool` (`d -r`) and patch `PackageUtils.isCurrentUserThePrimaryUser(Landroid/content/Context;)Z` to return `0x1`.
-   * **Desktop cursor drag selection (optional QoL patch):** In `TerminalView.java`, `TextSelectionCursorController.java`, and `TermuxTerminalViewClient.java` (compiled via `javac` + `D8` / `r8`, injected into smali, and signed v2/v3 with `uber-apk-signer`), add primary mouse/touchpad click-and-drag selection (without mobile teardrop handles), edge-scrolling, floating `Copy | Paste | More` toolbar positioning, immediate single-click dismissal, double-click word select, triple-click line select, `Shift+drag` override inside mouse-tracking TUIs (`tmux`, `vim`, `htop`), and `Ctrl+Shift+C` / `Ctrl+Shift+V`.
+   * **Desktop cursor drag selection (optional QoL patch — upstreamed as [termux/termux-app#5472](https://github.com/termux/termux-app/pull/5472)):** In `TerminalView.java`, `TextSelectionCursorController.java`, and `TermuxTerminalViewClient.java` (compiled via `javac` + `D8` / `r8`, injected into smali, and signed v2/v3 with `uber-apk-signer`), add primary mouse/touchpad click-and-drag selection (without mobile teardrop handles), edge-scrolling, floating `Copy | Paste | More` toolbar positioning, immediate single-click dismissal, double-click word select, triple-click line select, `Shift+drag` override inside mouse-tracking TUIs (`tmux`, `vim`, `htop`), and `Ctrl+Shift+C` / `Ctrl+Shift+V`.
    * Install for `User 10` (`pm install --user 10 ...`, or `pm install -r --user 10 ...` to upgrade in-place). Avoid Play Store updates over this debug-signed build.
 2. **Reboot-persistent bind mount ([`70-termux-hsum-bind.sh`](../config/gbos86/70-termux-hsum-bind.sh)):**
    Install to `/data/adb/service.d/70-termux-hsum-bind.sh` (`chmod 755`) so KernelSU bind-mounts `/data/user/10/com.termux` onto `/data/data/com.termux` on every boot.
