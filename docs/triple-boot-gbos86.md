@@ -14,13 +14,13 @@ Verified on `ASUS/lapis/lapis:17/CL3B.260622.276.R5/16693588` running kernel `6.
 | **Audio & Mic** | Intel PCH (`8086:02c8`, `snd_hda_intel`) | **Works** | Uses legacy HDA (`HDA Intel PCH`), not SOF — speakers and internal mic work out of the box |
 | **Wi-Fi & BT** | Intel AX201 (`8086:02f0` / `8087:0026`) | **Works** | Covered by `iwlwifi` and firmware bundle |
 | **Cameras** | Realtek USB UVC (`0bda:565f`, `5671`, `565e`) | **Works** | Standard UVC webcams; no IPU6 bridge needed |
-| **Keyboard / Touchpad** | Alps Electric folio (`044e:1218`) | **Works** | Keyboard, touchpad scrolling, and gestures work |
+| **Keyboard / Touchpad** | Alps Electric folio (`044e:1218`) | **Works** | Keyboard, touchpad scrolling, and gestures work; optional OS tap-and-drag via `settings --user 10 put system touchpad_tap_dragging 1` |
 | **Touchscreen & Pen** | Capacitive touch + Wacom active digitizer | **Works** | Multi-touch and stylus work natively (built-in stylus tutorial triggers automatically) |
 | **Linux Terminal VM** | Android AVF (`Debian 13 trixie`, `x86_64`) | **Works** | Boots natively inside Googlebook OS (`droid@debian`) |
 | **Auto-Rotation** | Intel ISH sensors (`iio:device*`) | **Not active** | gbOS86's Sensors 2.1 sub-HAL trial is DMI-gated to the Latitude 7320 |
 | **Suspend / Resume** | `s2idle` (`[s2idle] deep`) | **Works** | Enters `s2idle` and resumes cleanly on keyboard (`IRQ 1, i8042`) and ACPI with Wi-Fi, Bluetooth, Tailscale, and SSH intact. Set a PIN/password in Android Settings if you want lock-on-resume (`soft_gk`) |
 | **Google AI** | No Google GSC chip | **Unsupported** | AICore / Magic Pointer require Google hardware key attestation |
-| **Termux (Play Store)** | HSUM (`User 0` system + `User 10` desktop) | **Blocked** | Official Termux hardcodes `User 0` (`/data/data/com.termux/files/usr`, `termux/termux-app#5361`); use the Debian VM (`adb shell su`) or KernelSU SSH |
+| **Termux (`x86_64`)** | HSUM (`User 0` system + `User 10` desktop) | **Works (patched `v0.118.3`)** | Play Store (`targetSdk=37`) and unmodified upstream Termux fail on HSUM `User 10` (`termux/termux-app#5361`); official `v0.118.3` (`targetSdk=28`) runs natively with a 1-line primary-user check bypass, KernelSU bind mount, and mouse drag-select patch |
 
 ---
 
@@ -134,4 +134,38 @@ All local Android-side optimizations run via KernelSU boot scripts in `/data/adb
   * **Battery:** `balance_power`, `12W PL1 / 18W PL2`
   * **AC:** `balance_performance`, `15W PL1 / 25W PL2`
 * **Auto on-screen keyboard on folio detach ([`60-folio-ime.sh`](../config/gbos86/60-folio-ime.sh)):** Polls `/sys/bus/usb/devices/*/idVendor` for the Alps folio (`044e`) and toggles `show_ime_with_hard_keyboard` (`0` attached, `1` detached) so the touch keyboard appears automatically in tablet mode.
+* **Touchpad tap-and-drag:** gbOS86 ships with `Tap Drag Enable: false` on the Alps touchpad. Enable double-tap-and-drag without holding the physical clickpad button:
+  ```sh
+  settings --user 10 put system touchpad_tap_dragging 1
+  ```
 * **Reduced FAT32 sync/heartbeat writes ([`gbos.cfg`](../config/gbos86/gbos.cfg)):** Sets `FAT_SYNC_S=120` and `FAT_HEARTBEAT=0` on `GBOSSYS`.
+
+---
+
+## 8. Native `x86_64` Termux on HSUM User 10 & Cursor Drag Selection
+
+### Root Cause on HSUM (`User 10`)
+Play Store Termux (`targetSdk=37`) and unmodified upstream builds fail on Googlebook OS for two independent reasons:
+1. `PackageUtils.isCurrentUserThePrimaryUser()` checks `userId == 0` and aborts bootstrap on `User 10` (`termux/termux-app#5361`).
+2. Termux binaries and `.deb` packages hardcode `/data/data/com.termux/files/usr`, whereas `User 10` data lives at `/data/user/10/com.termux`. Additionally, `targetSdk >= 30` triggers Android's `APP_DATA_DIRECTORY_ISOLATION` (`tmpfs` over `/data/data` inside the app namespace).
+
+### Why Official `v0.118.3` (`targetSdk=28`) Works Cleanly
+Official GitHub Termux `v0.118.3` (`x86_64`, `targetSdk=28`) meets `ro.build.version.min_supported_target_sdk=28` while staying below `APP_DATA_DIRECTORY_ISOLATION` (`enableSinceTargetSdk=30`). Because `/data` is unencrypted (`ro.crypto.state=unsupported`) and mounted `shared:47`, a KernelSU root bind mount propagates into the Termux process namespace.
+
+1. **Patch `termux-app_v0.118.3+github-debug_x86_64.apk`:**
+   * **HSUM User 10 bypass:** Decompile DEX with `apktool` (`d -r`) and patch `PackageUtils.isCurrentUserThePrimaryUser(Landroid/content/Context;)Z` to return `0x1`.
+   * **Desktop cursor drag selection (optional QoL patch):** In `TerminalView.java`, `TextSelectionCursorController.java`, and `TermuxTerminalViewClient.java` (compiled via `javac` + `D8` / `r8`, injected into smali, and signed v2/v3 with `uber-apk-signer`), add primary mouse/touchpad click-and-drag selection (without mobile teardrop handles), edge-scrolling, floating `Copy | Paste | More` toolbar positioning, immediate single-click dismissal, double-click word select, triple-click line select, `Shift+drag` override inside mouse-tracking TUIs (`tmux`, `vim`, `htop`), and `Ctrl+Shift+C` / `Ctrl+Shift+V`.
+   * Install for `User 10` (`pm install --user 10 ...`, or `pm install -r --user 10 ...` to upgrade in-place). Avoid Play Store updates over this debug-signed build.
+2. **Reboot-persistent bind mount ([`70-termux-hsum-bind.sh`](../config/gbos86/70-termux-hsum-bind.sh)):**
+   Install to `/data/adb/service.d/70-termux-hsum-bind.sh` (`chmod 755`) so KernelSU bind-mounts `/data/user/10/com.termux` onto `/data/data/com.termux` on every boot.
+3. **Helper tools on HSUM (`TERMUX__USER_ID`):**
+   `v0.118.3` does not export `TERMUX__USER_ID`, so helpers like `termux-reload-settings` and `termux-open-url` default to `--user 0` and fail on User 10. Create `$PREFIX/etc/profile.d/termux-hsum-userid.sh` (owned by the Termux UID, e.g. `u10_a244`) to derive it from `$(id -u)`:
+   ```sh
+   if [ -z "${TERMUX__USER_ID:-}" ]; then
+       TERMUX__USER_ID=$(( $(id -u) / 100000 ))
+       export TERMUX__USER_ID
+   fi
+   ```
+4. **Desktop settings & OpenSSH client:**
+   * Copy [`config/gbos86/termux.properties`](../config/gbos86/termux.properties) to `~/.termux/termux.properties` and run `termux-reload-settings`.
+   * Install `openssh` (`pkg install openssh`), generate a key with `ssh-keygen -t ed25519`, authorize `~/.ssh/id_ed25519.pub` on remote hosts (and `/data/adb/vddropbear/secret/authorized_keys` if desired), and add your `Host` aliases to `~/.ssh/config`.

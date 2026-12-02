@@ -55,6 +55,7 @@ Managed via a single **`systemd-boot`** menu on the shared 500M ESP (`/dev/nvme0
 * **Windows 11 (`/dev/nvme0n1p3`, 302.7G):** BitLocker-encrypted Windows volume (shrunk by 64 GiB to create space).
 * **Googlebook OS / `gbOS86` (`nvme0n1p8` `GBOSSYS` 8G + `nvme0n1p9` `GBOS_DATA` 56G):** Android 17 (`lapis`, `6.18.21-gbos-whl`, KernelSU `3.3.1`) + Debian 13 (`trixie`) AVF Linux Terminal VM.
   * **Working out of the box:** Intel UHD (`i915`), legacy `HDA Intel PCH` audio + internal mic, AX201 Wi-Fi/BT, Realtek USB UVC webcams, Alps folio keyboard/touchpad, touchscreen, and Wacom active stylus.
+  * **Native Termux (`x86_64`):** Patched `v0.118.3` (`targetSdk=28`) with HSUM `User 10` bind mount ([`70-termux-hsum-bind.sh`](config/gbos86/70-termux-hsum-bind.sh)) and desktop mouse/touchpad drag selection.
   * **Remote access:** Always-on Android root SSH (`VD Dropbear v1.15.2` on port `22`) over Tailscale via `/data/adb/service.d/99-tailscale-host-route.sh`, plus Debian VM SSH (port `2222`) + local ADB.
 
 See [`docs/triple-boot-gbos86.md`](docs/triple-boot-gbos86.md) for the full setup runbook, [`config/boot/loader/entries/gbos86.conf`](config/boot/loader/entries/gbos86.conf), and [`config/gbos86/`](config/gbos86/).
@@ -69,7 +70,7 @@ See [`docs/triple-boot-gbos86.md`](docs/triple-boot-gbos86.md) for the full setu
 ├── .gitignore
 ├── config/                 # Version-controlled configuration mirrors
 │   ├── boot/loader/entries/# systemd-boot triple-boot entry (gbos86.conf)
-│   ├── gbos86/             # gbos.cfg, VD Dropbear config, Tailscale HSUM route script
+│   ├── gbos86/             # gbos.cfg, VD Dropbear config, KernelSU & Termux HSUM configs
 │   ├── hypr/               # hyprland.lua, hyprlock.conf, hypridle.conf, hyprpaper.conf
 │   ├── waybar/             # config.jsonc, style.css
 │   ├── kitty/              # kitty.conf
