@@ -18,7 +18,8 @@ Verified on `ASUS/lapis/lapis:17/CL3B.260622.276.R5/16693588` running kernel `6.
 | **Touchscreen & Pen** | Capacitive touch + Wacom active digitizer | **Works** | Multi-touch and stylus work natively (built-in stylus tutorial triggers automatically) |
 | **Linux Terminal VM** | Android AVF (`Debian 13 trixie`, `x86_64`) | **Works** | Boots natively inside Googlebook OS (`droid@debian`) |
 | **Auto-Rotation** | Intel ISH sensors (`iio:device*`) | **Not active** | gbOS86's Sensors 2.1 sub-HAL trial is DMI-gated to the Latitude 7320 |
-| **Suspend / Google AI** | `s2idle` / no Google GSC chip | **Unsupported** | Power off cleanly instead of sleeping; AICore / Magic Pointer require Google hardware attestation |
+| **Suspend / Resume** | `s2idle` (`[s2idle] deep`) | **Works** | Enters `s2idle` and resumes cleanly on keyboard (`IRQ 1, i8042`) and ACPI with Wi-Fi, Bluetooth, Tailscale, and SSH intact. Set a PIN/password in Android Settings if you want lock-on-resume (`soft_gk`) |
+| **Google AI** | No Google GSC chip | **Unsupported** | AICore / Magic Pointer require Google hardware key attestation |
 | **Termux (Play Store)** | HSUM (`User 0` system + `User 10` desktop) | **Blocked** | Official Termux hardcodes `User 0` (`/data/data/com.termux/files/usr`, `termux/termux-app#5361`); use the Debian VM (`adb shell su`) or KernelSU SSH |
 
 ---
@@ -121,3 +122,16 @@ Because Android runs Tailscale inside **HSUM User `10`**, Android's default `ip 
    ip rule add to 100.64.0.0/10 uidrange 0-2000 lookup tun0 pref 12500
    ```
 2. In Android **Settings → Network & internet → VPN → Tailscale**, enable **Always-on VPN** so `tun0` reconnects automatically on boot.
+
+---
+
+## 7. Latitude 7210 Tuning (`zram0`, Power, Folio OSK, FAT32 Sync)
+
+All local Android-side optimizations run via KernelSU boot scripts in `/data/adb/service.d/` (mirrored in `config/gbos86/`):
+
+* **6 GiB LZ4 `zram0` swap ([`40-zram.sh`](../config/gbos86/40-zram.sh)):** Enables a 6 GiB `lz4` zram swap device (`swappiness=60`, `page-cluster=0`, priority `100`) so Android and the Debian AVF VM have headroom under memory pressure.
+* **RAPL / EPP / PCIe ASPM power tuning ([`50-7210-power.sh`](../config/gbos86/50-7210-power.sh)):** Sets `pcie_aspm=powersave` and dynamically switches Intel RAPL & CPU EPP every 15s based on `/sys/class/power_supply/AC/online`:
+  * **Battery:** `balance_power`, `12W PL1 / 18W PL2`
+  * **AC:** `balance_performance`, `15W PL1 / 25W PL2`
+* **Auto on-screen keyboard on folio detach ([`60-folio-ime.sh`](../config/gbos86/60-folio-ime.sh)):** Polls `/sys/bus/usb/devices/*/idVendor` for the Alps folio (`044e`) and toggles `show_ime_with_hard_keyboard` (`0` attached, `1` detached) so the touch keyboard appears automatically in tablet mode.
+* **Reduced FAT32 sync/heartbeat writes ([`gbos.cfg`](../config/gbos86/gbos.cfg)):** Sets `FAT_SYNC_S=120` and `FAT_HEARTBEAT=0` on `GBOSSYS`.
